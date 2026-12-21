@@ -62,6 +62,10 @@ nav button.on{color:var(--deep);font-weight:700}
 form label{display:block;font-size:13px;color:var(--muted);margin:10px 0 0}
 input,select,textarea{width:100%;font:inherit;font-size:16px;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--text);margin-top:4px}
 textarea{resize:vertical}
+input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),select{height:46px;min-width:0;display:block}
+input[type=date],input[type=time]{-webkit-appearance:none;appearance:none;text-align:left}
+input::-webkit-date-and-time-value{text-align:left;margin:0}
+.grid2>label,.grid2>*{min-width:0}
 label.cb{display:flex;gap:8px;align-items:center;color:var(--text);font-size:14px}label.cb input{width:auto;margin:0}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.grid3{display:grid;grid-template-columns:1fr 1fr 90px auto;gap:6px;align-items:end}
 .grid3 select,.grid3 input{margin:0}
@@ -185,10 +189,11 @@ const ORG_SUGGEST={
 const COLORS=['#1b6f8a','#b5523b','#3f8f4f','#d08c3b'];
 
 let calMode=localStorage.getItem('calMode')||'cal';
+let ownerId=null,role='owner';
 let sb,user,view=localStorage.getItem('view')||'todo',tankFilter=localStorage.getItem('tank')||'';
 let calMonth=new Date(),calDay=null,orgKind='fisch',chartParam=null,statDays=7;
 const LF={cat:'',org:'',kind:'',q:''};
-const S={tanks:[],orgs:[],entries:[],eo:[],photos:[],params:[],meas:[],tasks:[],orders:[],oitems:[],expenses:[]};
+const S={tanks:[],orgs:[],entries:[],eo:[],photos:[],params:[],meas:[],tasks:[],orders:[],oitems:[],expenses:[],foods:[]};
 const urlCache={},missing=new Set();
 const thumbOf=p=>p.replace(/\.jpg$/,'_t.jpg');
 const thumbImg=(path,pre='')=>`<img data-path="${esc(thumbOf(path))}" data-full="${esc(path)}" alt="" loading="lazy" onclick="${pre}viewPhoto(this.dataset.full)">`;
@@ -214,7 +219,7 @@ async function q(p){const {data,error}=await p;if(error){toast('Fehler: '+error.
 async function fetchAll(t){let out=[],from=0;for(;;){const d=await q(sb.from(t).select('*').range(from,from+999));out=out.concat(d);if(d.length<1000)break;from+=1000}return out}
 
 async function loadAll(){
-  const keys={tanks:'tanks',orgs:'organisms',entries:'entries',eo:'entry_organisms',photos:'photos',params:'parameters',meas:'measurements',tasks:'tasks',orders:'orders',oitems:'order_items',expenses:'expenses'};
+  const keys={tanks:'tanks',orgs:'organisms',entries:'entries',eo:'entry_organisms',photos:'photos',params:'parameters',meas:'measurements',tasks:'tasks',orders:'orders',oitems:'order_items',expenses:'expenses',foods:'foods'};
   const res=await Promise.all(Object.values(keys).map(fetchAll));
   Object.keys(keys).forEach((k,i)=>S[k]=res[i]);
   S.entries.sort((a,b)=>b.date.localeCompare(a.date)||b.created_at.localeCompare(a.created_at));
@@ -222,6 +227,7 @@ async function loadAll(){
   S.params.sort((a,b)=>a.sort-b.sort);
   S.meas.sort((a,b)=>a.measured_at.localeCompare(b.measured_at));
   S.expenses.sort((a,b)=>b.date.localeCompare(a.date));
+  S.foods.sort((a,b)=>a.sort-b.sort||a.name.localeCompare(b.name));
   if(tankFilter&&!S.tanks.some(t=>t.id===tankFilter))tankFilter='';
 }
 async function reload(){await loadAll();render()}
@@ -236,7 +242,13 @@ async function auth(kind){
 }
 async function start(){
   $('#auth').hidden=true;$('#app').hidden=false;
+  const [o,r]=await Promise.all([sb.rpc('data_owner'),sb.rpc('my_role')]);
+  ownerId=o.data||user.id;role=r.data||'owner';
+  document.querySelector('nav [data-v=shop]').hidden=role==='helper';
+  if(role==='helper'&&view==='shop')view='todo';
   await loadAll();
+  if(!S.foods.length){const old=[...new Set(S.entries.flatMap(x=>(x.food||'').split(',').map(s=>s.trim())).filter(Boolean))];
+    if(old.length){await q(sb.from('foods').insert(old.map((name,i)=>({name,sort:i}))));S.foods=await fetchAll('foods')}}
   if(!S.params.length){await q(sb.from('parameters').insert({name:'Temperatur',unit:'°C',min_ok:22,max_ok:28,sort:0}));S.params=await fetchAll('parameters')}
   render();
 }
@@ -386,12 +398,11 @@ function entryForm(id,pre={}){
   const e=id?S.entries.find(x=>x.id===id):{date:today(),category:'fuetterung',tank_id:tankFilter||S.tanks[0]?.id,...pre};
   const sel=new Set(id?S.eo.filter(x=>x.entry_id===id).map(x=>x.organism_id):(pre.orgs||[]));
   const ph=id?S.photos.filter(p=>p.entry_id===id):[];
-  const foods=[...new Set(S.entries.flatMap(x=>(x.food||'').split(',').map(s=>s.trim())).filter(Boolean))];
   const orgs=S.orgs.filter(o=>(!o.archived||sel.has(o.id))&&(!e.tank_id||!o.tank_id||o.tank_id===e.tank_id||sel.has(o.id)));
   modal(`<h2>${id?'Eintrag bearbeiten':'Neuer Eintrag'}</h2><form id="f">
   <div class="grid2"><label>Datum<input type="date" name="date" required value="${e.date}"></label><label>Becken${tankSelect(e.tank_id)}</label></div>
   <label>Kategorie</label><div class="chips">${Object.entries(CATS).map(([k,c])=>`<label class="chip"><input type="radio" name="category" value="${k}" ${e.category===k?'checked':''} onchange="toggleFood()"> ${c.i} ${c.l}</label>`).join('')}</div>
-  <label id="foodRow">Futter (mehrere mit Komma trennen)<input name="food" list="foods" value="${esc(e.food)}" placeholder="z. B. Artemia, Flockenfutter"><datalist id="foods">${foods.map(f=>`<option value="${esc(f)}">`).join('')}</datalist></label>
+  <div id="foodRow"><label>Futter (mehrere möglich)</label><div class="chips" id="foodChips">${foodChips(e.food)}<button type="button" class="chip" onclick="addFood()">＋ Neues Futter</button></div></div>
   <label>Titel (optional)<input name="title" value="${esc(e.title)}"></label>
   <label>Notiz<textarea name="body" rows="3">${esc(e.body)}</textarea></label>
   <label>Fische &amp; Pflanzen</label><div class="chips">${orgs.map(o=>`<label class="chip tag ${o.kind}"><input type="checkbox" name="orgs" value="${o.id}" ${sel.has(o.id)?'checked':''}> ${KIND[o.kind].i} ${esc(o.name)}</label>`).join('')||'<span class="muted">Noch keine angelegt (Reiter „Bestand“)</span>'}</div>
@@ -401,7 +412,7 @@ function entryForm(id,pre={}){
   toggleFood();
   $('#f').onsubmit=async ev=>{ev.preventDefault();const btn=ev.submitter;if(btn){btn.disabled=true;btn.textContent='Speichert…'}
     const f=new FormData(ev.target),cat=f.get('category');
-    const o={date:f.get('date'),tank_id:f.get('tank_id')||null,category:cat,food:cat==='fuetterung'?(f.get('food')||'').trim()||null:null,title:f.get('title')||null,body:f.get('body')||null,links:(f.get('links')||'').split('\n').map(s=>s.trim()).filter(Boolean)};
+    const o={date:f.get('date'),tank_id:f.get('tank_id')||null,category:cat,food:cat==='fuetterung'?(f.getAll('food').join(', ')||null):null,title:f.get('title')||null,body:f.get('body')||null,links:(f.get('links')||'').split('\n').map(s=>s.trim()).filter(Boolean)};
     try{
       const row=await q(id?sb.from('entries').update(o).eq('id',id).select().single():sb.from('entries').insert(o).select().single());
       await q(sb.from('entry_organisms').delete().eq('entry_id',row.id));
@@ -410,6 +421,27 @@ function entryForm(id,pre={}){
     }catch{if(btn){btn.disabled=false;btn.textContent='Speichern'}return}
     closeModal();await reload();toast('Gespeichert');
   };
+}
+function foodChip(name,on){return `<label class="chip"><input type="checkbox" name="food" value="${esc(name)}" ${on?'checked':''}> ${esc(name)}</label>`}
+function foodChips(cur){
+  const sel=(cur||'').split(',').map(s=>s.trim()).filter(Boolean),names=S.foods.map(x=>x.name);
+  return [...names,...sel.filter(s=>!names.includes(s))].map(n=>foodChip(n,sel.includes(n))).join('');
+}
+async function addFood(){
+  const name=(prompt('Name des neuen Futters:')||'').trim();if(!name)return;
+  if(!S.foods.some(x=>x.name.toLowerCase()===name.toLowerCase())){
+    const row=await q(sb.from('foods').insert({name,sort:S.foods.length}).select().single());S.foods.push(row);
+  }
+  const box=$('#foodChips'),ex=[...box.querySelectorAll('input[name=food]')].find(i=>i.value.toLowerCase()===name.toLowerCase());
+  if(ex){ex.checked=true;return}
+  box.lastElementChild.insertAdjacentHTML('beforebegin',foodChip(name,true));
+}
+async function editFood(id){
+  const fd=S.foods.find(x=>x.id===id);const n=prompt('Futter umbenennen (leer lassen = löschen):',fd.name);
+  if(n===null)return;
+  if(!n.trim()){if(!confirm(`„${fd.name}“ aus der Auswahl entfernen? Alte Einträge bleiben erhalten.`))return;await q(sb.from('foods').delete().eq('id',id))}
+  else await q(sb.from('foods').update({name:n.trim()}).eq('id',id));
+  await loadAll();settings();
 }
 function toggleFood(){const c=document.querySelector('#f [name=category]:checked')?.value;$('#foodRow').hidden=c!=='fuetterung'}
 
@@ -624,11 +656,13 @@ function settings(){
   modal(`<div class="row between"><h2>Einstellungen</h2><button class="btn ghost sm" onclick="closeModal()">✕</button></div>
   <h3>Becken</h3>${S.tanks.map(t=>`<div class="card row between" onclick="tankForm('${t.id}')"><span><b>${esc(t.name)}</b>${t.volume_l?` <span class="muted">· ${t.volume_l} l</span>`:''}</span><span class="muted">›</span></div>`).join('')}
   <button class="btn sm" onclick="tankForm()">+ Becken</button>
+  <h3>Futtersorten</h3><p class="muted" style="font-size:13px">Antippen zum Umbenennen oder Entfernen</p><div class="chips">${S.foods.map(x=>`<button class="chip" onclick="editFood('${x.id}')">${esc(x.name)}</button>`).join('')}<button class="chip" onclick="newFoodSetting()">＋ Neues Futter</button></div>
   <h3>Messgrößen</h3>${S.params.map(p=>`<div class="card row between" onclick="paramForm('${p.id}')"><span><b>${esc(p.name)}</b> <span class="muted">${esc(p.unit||'')}${p.min_ok!=null||p.max_ok!=null?` · Soll ${p.min_ok??'–'} bis ${p.max_ok??'–'}`:''}</span></span><span class="muted">›</span></div>`).join('')}
   <button class="btn sm" onclick="paramForm()">+ Messgröße</button>
-  <h3>Konto</h3><p class="muted">Angemeldet als ${esc(user?.email)}</p>
+  <h3>Konto</h3><p class="muted">Angemeldet als ${esc(user?.email)}<br>Rolle: ${{owner:'Besitzer',editor:'Mitglied (voller Zugriff)',helper:'Helfer (ohne Verkauf)'}[role]||role}</p>
   <button class="btn ghost" onclick="sb.auth.signOut()">Abmelden</button>`);
 }
+async function newFoodSetting(){const name=(prompt('Name des neuen Futters:')||'').trim();if(!name)return;await q(sb.from('foods').insert({name,sort:S.foods.length}));await loadAll();settings()}
 function tankForm(id){
   const t=id?S.tanks.find(x=>x.id===id):{};
   modal(`<h2>${id?'Becken bearbeiten':'Neues Becken'}</h2><form id="f">
@@ -667,7 +701,7 @@ async function shrink(file,max=1600){
 }
 async function uploadPhotos(files,link){
   for(const file of files||[]){
-    const path=`${user.id}/${crypto.randomUUID()}.jpg`,[big,small]=await Promise.all([shrink(file,1600),shrink(file,420)]);
+    const path=`${ownerId||user.id}/${crypto.randomUUID()}.jpg`,[big,small]=await Promise.all([shrink(file,1600),shrink(file,420)]);
     const {error}=await sb.storage.from('photos').upload(path,big,{contentType:'image/jpeg'});
     if(error){toast('Foto-Upload fehlgeschlagen: '+error.message);continue}
     await sb.storage.from('photos').upload(thumbOf(path),small,{contentType:'image/jpeg'});
