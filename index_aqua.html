@@ -52,7 +52,7 @@ label.chip.tag{padding:6px 11px;font-size:13px}
 .thumbs img{width:64px;height:64px;object-fit:cover;border-radius:8px;background:#dfeae8}
 .ph{position:relative}.ph button{position:absolute;top:-6px;right:-6px;width:22px;height:22px;border-radius:50%;border:0;background:var(--rot);color:#fff;cursor:pointer}
 nav{position:fixed;bottom:0;left:0;right:0;z-index:5;display:flex;background:#fff;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
-nav button{flex:1;background:none;border:0;padding:8px 0 7px;font-size:11px;color:var(--muted);cursor:pointer}
+nav button{flex:1;background:none;border:0;padding:8px 0 7px;font-size:11px;min-width:0;color:var(--muted);cursor:pointer}
 nav button b{display:block;font-size:20px;font-weight:400;margin-bottom:1px}
 nav button.on{color:var(--deep);font-weight:700}
 .fab{position:fixed;right:18px;bottom:calc(74px + env(safe-area-inset-bottom));z-index:6;width:56px;height:56px;border-radius:50%;border:0;background:linear-gradient(135deg,var(--plant),var(--teal));color:#fff;font-size:30px;box-shadow:0 4px 14px #0b3d5c55;cursor:pointer}
@@ -114,6 +114,9 @@ svg.chart{width:100%;height:auto;display:block;margin-top:8px}
 .cmp span{position:absolute;top:8px;background:#000a;color:#fff;font-size:12px;padding:4px 8px;border-radius:8px}.cmp .cl{left:8px}.cmp .cr{right:8px}
 .crange{width:86vw;margin:14px 0 0}
 .cat-beckenfoto{border-left-color:#7b6cc4}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:6px}.kpis .card{margin:0;text-align:center;padding:10px 6px}
+.kpis small{display:block;color:var(--muted);font-size:12px}.kpis b{font-size:16px}.pos{color:var(--plant)}.neg{color:var(--rot)}
+.cat-verkauf{border-left-color:#d08c3b}
 details summary{cursor:pointer;color:var(--muted);margin:14px 0 8px;font-size:14px}
 </style>
 </head>
@@ -142,11 +145,10 @@ details summary{cursor:pointer;color:var(--muted);margin:14px 0 8px;font-size:14
   <button class="fab" onclick="entryForm(null,view==='gal'?{category:'beckenfoto'}:{})" aria-label="Neuer Eintrag">+</button>
   <nav>
     <button data-v="todo" onclick="go('todo')"><b>✅</b>To-do</button>
-    <button data-v="cal" onclick="go('cal')"><b>📅</b>Kalender</button>
-    <button data-v="list" onclick="go('list')"><b>📋</b>Einträge</button>
+    <button data-v="cal" onclick="go('cal')"><b>📅</b>Journal</button>
     <button data-v="gal" onclick="go('gal')"><b>🖼️</b>Galerie</button>
     <button data-v="bestand" onclick="go('bestand')"><b>🐟</b>Bestand</button>
-    <button data-v="werte" onclick="go('werte')"><b>📈</b>Werte</button>
+    <button data-v="shop" onclick="go('shop')"><b>🛒</b>Verkauf</button>
   </nav>
 </div>
 <div id="modal" hidden onclick="if(event.target===this)closeModal()"></div>
@@ -163,7 +165,7 @@ const SUPABASE_KEY = 'sb_publishable_J_yHsuip4zvzq3hNL1CnCw_YyAfvdCX';
 const CATS={
   fuetterung:{l:'Fütterung',i:'🍤'}, zucht:{l:'Zucht',i:'🥚'}, wasserwechsel:{l:'Wasserwechsel',i:'💧'},
   wartung:{l:'Wartung',i:'🔧'}, pflanzenpflege:{l:'Pflanzenpflege',i:'🌿'}, co2:{l:'CO₂ aufgefüllt',i:'🫧'}, beckenfoto:{l:'Aquarienfoto',i:'📸'},
-  gesundheit:{l:'Gesundheit',i:'🩺'}, notiz:{l:'Notiz',i:'📝'}
+  gesundheit:{l:'Gesundheit',i:'🩺'}, verkauf:{l:'Verkauf',i:'🛒'}, notiz:{l:'Notiz',i:'📝'}
 };
 const KIND={fisch:{l:'Fisch',p:'Fische',i:'🐟'},pflanze:{l:'Pflanze',p:'Pflanzen',i:'🌿'},sonstiges:{l:'Sonstiges',p:'Sonstiges',i:'🐌'}};
 const TEMPLATES=[
@@ -182,10 +184,11 @@ const ORG_SUGGEST={
 };
 const COLORS=['#1b6f8a','#b5523b','#3f8f4f','#d08c3b'];
 
+let calMode=localStorage.getItem('calMode')||'cal';
 let sb,user,view=localStorage.getItem('view')||'todo',tankFilter=localStorage.getItem('tank')||'';
 let calMonth=new Date(),calDay=null,orgKind='fisch',chartParam=null,statDays=7;
 const LF={cat:'',org:'',kind:'',q:''};
-const S={tanks:[],orgs:[],entries:[],eo:[],photos:[],params:[],meas:[],tasks:[]};
+const S={tanks:[],orgs:[],entries:[],eo:[],photos:[],params:[],meas:[],tasks:[],orders:[],oitems:[],expenses:[]};
 const urlCache={},missing=new Set();
 const thumbOf=p=>p.replace(/\.jpg$/,'_t.jpg');
 const thumbImg=(path,pre='')=>`<img data-path="${esc(thumbOf(path))}" data-full="${esc(path)}" alt="" loading="lazy" onclick="${pre}viewPhoto(this.dataset.full)">`;
@@ -211,13 +214,14 @@ async function q(p){const {data,error}=await p;if(error){toast('Fehler: '+error.
 async function fetchAll(t){let out=[],from=0;for(;;){const d=await q(sb.from(t).select('*').range(from,from+999));out=out.concat(d);if(d.length<1000)break;from+=1000}return out}
 
 async function loadAll(){
-  const keys={tanks:'tanks',orgs:'organisms',entries:'entries',eo:'entry_organisms',photos:'photos',params:'parameters',meas:'measurements',tasks:'tasks'};
+  const keys={tanks:'tanks',orgs:'organisms',entries:'entries',eo:'entry_organisms',photos:'photos',params:'parameters',meas:'measurements',tasks:'tasks',orders:'orders',oitems:'order_items',expenses:'expenses'};
   const res=await Promise.all(Object.values(keys).map(fetchAll));
   Object.keys(keys).forEach((k,i)=>S[k]=res[i]);
   S.entries.sort((a,b)=>b.date.localeCompare(a.date)||b.created_at.localeCompare(a.created_at));
   S.tanks.sort((a,b)=>a.created_at.localeCompare(b.created_at));
   S.params.sort((a,b)=>a.sort-b.sort);
   S.meas.sort((a,b)=>a.measured_at.localeCompare(b.measured_at));
+  S.expenses.sort((a,b)=>b.date.localeCompare(a.date));
   if(tankFilter&&!S.tanks.some(t=>t.id===tankFilter))tankFilter='';
 }
 async function reload(){await loadAll();render()}
@@ -242,9 +246,10 @@ function go(v){view=v;localStorage.setItem('view',v);window.scrollTo(0,0);render
 function render(){
   $('#tankSel').innerHTML=`<option value="">Alle Becken</option>`+S.tanks.map(t=>`<option value="${t.id}" ${t.id===tankFilter?'selected':''}>${esc(t.name)}</option>`).join('');
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===view));
-  const V={todo:vTodo,cal:vCal,list:vList,bestand:vBestand,werte:vWerte,gal:vGal};
+  if(view==='list'||view==='werte'){calMode=view;view='cal'}
+  const V={todo:vTodo,cal:vJournal,bestand:vBestand,gal:vGal,shop:vShop};
   $('#main').innerHTML=(V[view]||vTodo)();
-  if(view==='werte')bindWerte();
+  if(view==='cal'&&calMode==='werte')bindWerte();
   hydrate();
 }
 function modal(html){$('#modal').innerHTML=`<div class="sheet">${html}</div>`;$('#modal').hidden=false;hydrate()}
@@ -319,6 +324,10 @@ function taskForm(id,pre={}){
 }
 
 // ---------- Kalender ----------
+function vJournal(){
+  const tabs=[['cal','📅 Kalender'],['list','📋 Liste'],['werte','📈 Werte & Futter']];
+  return `<div class="seg">${tabs.map(([k,l])=>`<button class="${k===calMode?'on':''}" onclick="calMode='${k}';localStorage.setItem('calMode',calMode);render()">${l}</button>`).join('')}</div>`+({cal:vCal,list:vList,werte:vWerte}[calMode]||vCal)();
+}
 function vCal(){
   const y=calMonth.getFullYear(),m=calMonth.getMonth(),first=new Date(y,m,1),offs=(first.getDay()+6)%7,dim=new Date(y,m+1,0).getDate(),t0=today();
   let cells='';for(let i=0;i<offs;i++)cells+='<div></div>';
@@ -418,12 +427,13 @@ function openOrg(id){
   const sug=ORG_SUGGEST[o.kind]||[];
   modal(`<div class="row between"><h2>${K.i} ${esc(o.name)}</h2><button class="btn ghost sm" onclick="closeModal()">✕</button></div>
   ${ph.length?`<div class="gallery">${ph.map(p=>`<img data-path="${esc(p.path)}" alt="" onclick="viewPhoto(this.dataset.path)">`).join('')}</div>`:''}
-  <dl class="facts">${o.species?`<dt>Art</dt><dd>${esc(o.species)}</dd>`:''}${o.count?`<dt>Anzahl</dt><dd>${o.count}</dd>`:''}${o.tank_id?`<dt>Becken</dt><dd>${esc(tankName(o.tank_id))}</dd>`:''}${o.added_on?`<dt>Seit</dt><dd>${fmt(o.added_on)}</dd>`:''}</dl>
+  <dl class="facts">${o.species?`<dt>Art</dt><dd>${esc(o.species)}</dd>`:''}${o.count?`<dt>Anzahl</dt><dd>${o.count}</dd>`:''}${o.tank_id?`<dt>Becken</dt><dd>${esc(tankName(o.tank_id))}</dd>`:''}<dt>Eingesetzt</dt><dd>${o.added_on?fmt(o.added_on):'unbekannt'}</dd></dl>
   ${o.notes?`<p>${nl(o.notes)}</p>`:''}
   <div class="row wrap"><button class="btn sm" onclick="entryForm(null,${esc(JSON.stringify({orgs:[id],tank_id:o.tank_id,category:o.kind==='pflanze'?'pflanzenpflege':'notiz'}))})">+ Eintrag</button>
   <button class="btn sm" onclick="taskForm(null,${esc(JSON.stringify({organism_id:id,tank_id:o.tank_id,title:''}))})">+ Aufgabe</button>
   <button class="btn ghost sm" onclick="orgForm('${id}')">Bearbeiten</button></div>
   ${sug.length?`<h3>Aufgaben-Ideen</h3><div class="chips">${sug.map(s=>`<button class="chip" onclick="taskForm(null,${esc(JSON.stringify({organism_id:id,tank_id:o.tank_id,title:s.title+' – '+o.name,category:s.category,interval_days:s.interval||null}))})">+ ${esc(s.title)}${s.interval?` <small>alle ${s.interval} T.</small>`:''}</button>`).join('')}</div>`:''}
+  <h3>Verkauf</h3>${orgSales(id)}
   <h3>Offene Aufgaben</h3>${ts.map(taskCard).join('')||'<p class="muted">Keine</p>'}
   <h3>Einträge (${es.length})</h3>${es.map(entryCard).join('')||'<p class="muted">Noch keine</p>'}`);
 }
@@ -434,14 +444,15 @@ function orgForm(id,pre={}){
   <div class="grid2"><label>Typ<select name="kind">${Object.entries(KIND).map(([k,K])=>`<option value="${k}" ${o.kind===k?'selected':''}>${K.i} ${K.l}</option>`).join('')}</select></label><label>Becken${tankSelect(o.tank_id)}</label></div>
   <label>Name<input name="name" required value="${esc(o.name)}" placeholder="z. B. Guppys, Javafarn"></label>
   <label>Art / wissenschaftl. Name<input name="species" value="${esc(o.species)}" placeholder="z. B. Poecilia reticulata"></label>
-  <div class="grid2"><label>Anzahl<input type="number" min="0" name="count" value="${o.count??''}"></label><label>Eingesetzt am<input type="date" name="added_on" value="${o.added_on||''}"></label></div>
+  <div class="grid2"><label>Anzahl<input type="number" min="0" name="count" value="${o.count??''}"></label><label>Eingesetzt am<input type="date" name="added_on" value="${o.added_on||''}" ${id&&!o.added_on?'disabled':''}></label></div>
+  <label class="cb"><input type="checkbox" name="added_unknown" ${id&&!o.added_on?'checked':''} onchange="this.form.added_on.disabled=this.checked"> Einsetzdatum unbekannt</label>
   <label>Notizen<textarea name="notes" rows="3">${esc(o.notes)}</textarea></label>
   ${photoBlock(ph)}
   ${id?`<label class="cb"><input type="checkbox" name="archived" ${o.archived?'checked':''}> Archiviert (nicht mehr im Becken)</label>`:''}
   <div class="actions">${id?`<button type="button" class="btn danger" onclick="delRow('organisms','${id}')">Löschen</button>`:''}<span class="grow"></span><button type="button" class="btn ghost" onclick="closeModal()">Abbrechen</button><button class="btn">Speichern</button></div></form>`);
   $('#f').onsubmit=async ev=>{ev.preventDefault();const btn=ev.submitter;if(btn)btn.disabled=true;
     const f=new FormData(ev.target);
-    const r={kind:f.get('kind'),tank_id:f.get('tank_id')||null,name:f.get('name'),species:f.get('species')||null,count:f.get('count')===''?null:+f.get('count'),added_on:f.get('added_on')||null,notes:f.get('notes')||null};
+    const r={kind:f.get('kind'),tank_id:f.get('tank_id')||null,name:f.get('name'),species:f.get('species')||null,count:f.get('count')===''?null:+f.get('count'),added_on:f.get('added_unknown')?null:(f.get('added_on')||null),notes:f.get('notes')||null};
     if(id)r.archived=!!f.get('archived');
     try{const row=await q(id?sb.from('organisms').update(r).eq('id',id).select().single():sb.from('organisms').insert(r).select().single());
       await uploadPhotos($('#photoIn').files,{organism_id:row.id});orgKind=r.kind;
@@ -498,6 +509,114 @@ function foodStats(){
   let h=seg+`<p class="muted">${es.length} Fütterungen an ${days} von ${statDays} Tagen</p>`+arr.map(([k,n])=>`<div class="bar"><span title="${esc(k)}">${esc(k)}</span><i style="width:${n/max*100}%"></i><b>${n}×</b></div>`).join('');
   if(statDays===7){h+='<h3>Tag für Tag</h3>';for(let i=0;i<7;i++){const d=addDays(today(),-i),fs=es.filter(e=>e.date===d).map(e=>e.food||e.title||'?');h+=`<div class="dayrow"><span>${fmt(d)}</span><span>${fs.length?esc(fs.join(' · ')):'<i class="muted">–</i>'}</span></div>`}}
   return h;
+}
+
+// ---------- Verkauf ----------
+let shopPeriod='monat';
+const eur=n=>(+n||0).toLocaleString('de-DE',{style:'currency',currency:'EUR'});
+const EXP_CATS=['Futter','Pflanzen','Fische','Technik','Dünger / Pflege','Versand','Sonstiges'];
+function periodStart(){const d=new Date();return shopPeriod==='monat'?iso(new Date(d.getFullYear(),d.getMonth(),1)):shopPeriod==='jahr'?d.getFullYear()+'-01-01':'0000'}
+const orderDate=o=>o.pickup_date||o.created_at.slice(0,10);
+function itemsText(items){return items.filter(i=>i.organism_id).map(i=>`${i.qty}× ${org(i.organism_id)?.name||'?'}`).join(', ')}
+function vShop(){
+  const from=periodStart();
+  const sold=S.orders.filter(o=>o.status==='abgeholt'&&orderDate(o)>=from);
+  const inc=sold.reduce((s,o)=>s+(+o.price||0),0);
+  const exs=S.expenses.filter(e=>e.date>=from&&inTank(e)),out=exs.reduce((s,e)=>s+(+e.amount||0),0);
+  const open=S.orders.filter(o=>o.status==='offen').sort((a,b)=>(a.pickup_date||'9').localeCompare(b.pickup_date||'9'));
+  const past=S.orders.filter(o=>o.status!=='offen').sort((a,b)=>orderDate(b).localeCompare(orderDate(a))).slice(0,40);
+  const per={};S.oitems.filter(i=>sold.some(o=>o.id===i.order_id)).forEach(i=>{const k=i.organism_id||'_';per[k]=(per[k]||0)+i.qty});
+  return `<div class="row between"><h2>Verkauf</h2><button class="btn sm" onclick="orderForm()">+ Bestellung</button></div>
+  <div class="seg sm">${[['monat','Dieser Monat'],['jahr','Dieses Jahr'],['alle','Gesamt']].map(([k,l])=>`<button class="${k===shopPeriod?'on':''}" onclick="shopPeriod='${k}';render()">${l}</button>`).join('')}</div>
+  <div class="kpis"><div class="card"><small>Einnahmen</small><b class="pos">${eur(inc)}</b></div><div class="card"><small>Ausgaben</small><b class="neg">${eur(out)}</b></div><div class="card"><small>Saldo</small><b class="${inc-out<0?'neg':''}">${eur(inc-out)}</b></div></div>
+  <p class="muted">${sold.length} abgeholte Bestellungen im Zeitraum</p>
+  ${Object.keys(per).length?'<h3>Verkauft</h3>'+Object.entries(per).sort((a,b)=>b[1]-a[1]).map(([k,n])=>{const o=org(k);return `<div class="dayrow"><span style="width:auto;flex:1">${o?KIND[o.kind].i+' '+esc(o.name):'ohne Profil'}</span><span>${n} Stück</span></div>`}).join(''):''}
+  <h3>Offene Abholungen</h3>${open.map(orderCard).join('')||'<p class="muted">Keine offenen Bestellungen.</p>'}
+  <div class="row between"><h3>Ausgaben</h3><button class="btn ghost sm" onclick="expenseForm()">+ Ausgabe</button></div>
+  ${exs.slice(0,30).map(expCard).join('')||'<p class="muted">Keine Ausgaben im Zeitraum.</p>'}
+  ${past.length?`<details><summary>Erledigte Bestellungen (${past.length})</summary>${past.map(orderCard).join('')}</details>`:''}`;
+}
+function orderCard(o){
+  const items=itemsText(S.oitems.filter(i=>i.order_id===o.id)),late=o.status==='offen'&&o.pickup_date&&o.pickup_date<today();
+  const st={offen:'🕒 offen',abgeholt:'✅ abgeholt',abgesagt:'✖ abgesagt'}[o.status];
+  const col=o.status==='abgeholt'?'var(--plant)':o.status==='abgesagt'?'#9aa':late?'var(--rot)':'#d08c3b';
+  return `<div class="card entry" style="border-left-color:${col}" onclick="orderForm('${o.id}')">
+  <div class="row between"><b>🛒 ${esc(o.buyer||'Bestellung')}</b><b>${o.price!=null?eur(o.price):''}</b></div>
+  <div class="meta">${o.pickup_date?'Abholung '+fmt(o.pickup_date)+(o.pickup_time?', '+esc(o.pickup_time)+' Uhr':''):'kein Abholtermin'} · ${st}${o.platform?' · '+esc(o.platform):''}</div>
+  ${items||o.description?`<p>${esc([items,o.description].filter(Boolean).join(' · '))}</p>`:''}
+  ${o.status==='offen'?`<div class="row"><button class="btn sm" onclick="event.stopPropagation();setOrderStatus('${o.id}','abgeholt')">✅ Abgeholt</button><button class="btn ghost sm" onclick="event.stopPropagation();setOrderStatus('${o.id}','abgesagt')">Abgesagt</button></div>`:''}</div>`;
+}
+function itemRow(oid='',qty=1){return `<div class="grid2" style="grid-template-columns:1fr 80px;margin-top:6px"><select name="item_org"><option value="">– Fisch / Pflanze –</option>${orgOptions(oid)}</select><input type="number" min="1" name="item_qty" value="${qty}"></div>`}
+function orderForm(id,pre={}){
+  const o=id?S.orders.find(x=>x.id===id):{platform:'Kleinanzeigen',status:'offen',...pre};
+  const items=id?S.oitems.filter(i=>i.order_id===id):(pre.items||[]);
+  const plats=[...new Set(['Kleinanzeigen',...S.orders.map(x=>x.platform).filter(Boolean)])];
+  modal(`<h2>${id?'Bestellung bearbeiten':'Neue Bestellung'}</h2><form id="f">
+  <div class="grid2"><label>Käufer / Name<input name="buyer" required value="${esc(o.buyer)}"></label><label>Plattform<input name="platform" list="plats" value="${esc(o.platform)}"><datalist id="plats">${plats.map(p=>`<option value="${esc(p)}">`).join('')}</datalist></label></div>
+  <label>Was wird abgeholt? (Stückzahl rechts)</label><div id="items">${(items.length?items:[{}]).map(i=>itemRow(i.organism_id,i.qty||1)).join('')}</div>
+  <button type="button" class="btn ghost sm" style="margin-top:6px" onclick="$('#items').insertAdjacentHTML('beforeend',itemRow())">+ Position</button>
+  <label>Beschreibung (optional)<input name="description" value="${esc(o.description)}" placeholder="z. B. Portion Ableger, Topf"></label>
+  <div class="grid2"><label>Abholdatum<input type="date" name="pickup_date" value="${o.pickup_date||''}"></label><label>Uhrzeit<input type="time" name="pickup_time" value="${esc(o.pickup_time)}"></label></div>
+  <div class="grid2"><label>Preis (€)<input type="number" step="0.01" min="0" inputmode="decimal" name="price" value="${o.price??''}"></label><label>Status<select name="status">${['offen','abgeholt','abgesagt'].map(s=>`<option value="${s}" ${o.status===s?'selected':''}>${s}</option>`).join('')}</select></label></div>
+  <label>Notiz<textarea name="notes" rows="2">${esc(o.notes)}</textarea></label>
+  <label class="cb"><input type="checkbox" name="mk_task" ${!id||S.tasks.some(t=>t.order_id===id)?'checked':''}> Vorbereitungs-To-do am Abholtag</label>
+  <div class="actions">${id?`<button type="button" class="btn danger" onclick="delRow('orders','${id}')">Löschen</button>`:''}<span class="grow"></span><button type="button" class="btn ghost" onclick="closeModal()">Abbrechen</button><button class="btn">Speichern</button></div></form>`);
+  $('#f').onsubmit=async ev=>{ev.preventDefault();const btn=ev.submitter;if(btn)btn.disabled=true;
+    const f=new FormData(ev.target);
+    const r={buyer:f.get('buyer'),platform:f.get('platform')||null,description:f.get('description')||null,pickup_date:f.get('pickup_date')||null,pickup_time:f.get('pickup_time')||null,price:f.get('price')===''?null:+f.get('price'),status:f.get('status'),notes:f.get('notes')||null};
+    const orgsF=f.getAll('item_org'),qtys=f.getAll('item_qty');
+    const its=orgsF.map((x,i)=>({organism_id:x,qty:Math.max(1,+qtys[i]||1)})).filter(i=>i.organism_id);
+    const wasPicked=id&&o.status==='abgeholt';
+    try{
+      const row=await q(id?sb.from('orders').update(r).eq('id',id).select().single():sb.from('orders').insert(r).select().single());
+      await q(sb.from('order_items').delete().eq('order_id',row.id));
+      if(its.length)await q(sb.from('order_items').insert(its.map(i=>({...i,order_id:row.id}))));
+      await syncOrderTask(row,its,!!f.get('mk_task'));
+      if(row.status==='abgeholt'&&!wasPicked)await reduceStock(its);
+    }catch{if(btn)btn.disabled=false;return}
+    closeModal();await reload();toast('Gespeichert');
+  };
+}
+async function syncOrderTask(o,its,want){
+  const t=S.tasks.find(x=>x.order_id===o.id);
+  if(!want||o.status==='abgesagt'||!o.pickup_date){if(t&&(!want||o.status==='abgesagt'))await q(sb.from('tasks').delete().eq('id',t.id));return}
+  if(o.status==='abgeholt'){if(t&&!t.done)await q(sb.from('tasks').update({done:true,last_done:today()}).eq('id',t.id));return}
+  const what=itemsText(its)||o.description||'Bestellung';
+  const r={title:`Abholung vorbereiten: ${what} (${o.buyer||'?'})`,category:'verkauf',due_date:o.pickup_date,notes:[o.pickup_time&&`Abholung ${o.pickup_time} Uhr`,o.price!=null&&`Preis ${eur(o.price)}`,o.notes].filter(Boolean).join(' · ')||null,organism_id:its[0]?.organism_id||null,log_entry:false,interval_days:null,done:false};
+  await q(t?sb.from('tasks').update(r).eq('id',t.id):sb.from('tasks').insert({...r,order_id:o.id}));
+}
+async function reduceStock(its){
+  const xs=its.map(i=>({i,o:org(i.organism_id)})).filter(x=>x.o&&x.o.count);
+  if(!xs.length)return;
+  if(!confirm('Bestand anpassen?\n'+xs.map(x=>`${x.o.name}: ${x.o.count} → ${Math.max(0,x.o.count-x.i.qty)}`).join('\n')))return;
+  for(const x of xs)await q(sb.from('organisms').update({count:Math.max(0,x.o.count-x.i.qty)}).eq('id',x.o.id));
+}
+async function setOrderStatus(id,status){
+  const o=S.orders.find(x=>x.id===id),its=S.oitems.filter(i=>i.order_id===id);
+  const row=await q(sb.from('orders').update({status}).eq('id',id).select().single());
+  await syncOrderTask(row,its,S.tasks.some(t=>t.order_id===id));
+  if(status==='abgeholt'&&o.status!=='abgeholt')await reduceStock(its);
+  toast(status==='abgeholt'?'Als abgeholt markiert ✓':'Abgesagt');await reload();
+}
+function orgSales(id){
+  const its=S.oitems.filter(i=>i.organism_id===id),ord=oid=>S.orders.find(o=>o.id===oid);
+  const sold=its.filter(i=>ord(i.order_id)?.status==='abgeholt').reduce((s,i)=>s+i.qty,0);
+  const open=its.filter(i=>ord(i.order_id)?.status==='offen');
+  return `<p class="muted">${sold} Stück verkauft${open.length?` · ${open.reduce((s,i)=>s+i.qty,0)} reserviert`:''}</p>
+  ${open.map(i=>orderCard(ord(i.order_id))).join('')}
+  <button class="btn ghost sm" onclick="orderForm(null,${esc(JSON.stringify({items:[{organism_id:id,qty:1}]}))})">+ Bestellung</button>`;
+}
+function expCard(e){return `<div class="card row between" onclick="expenseForm('${e.id}')"><span><b>${esc(e.description||e.category||'Ausgabe')}</b><div class="meta">${fmt(e.date)}${e.category?' · '+esc(e.category):''}${e.tank_id?' · '+esc(tankName(e.tank_id)):''}</div></span><b class="neg">${eur(e.amount)}</b></div>`}
+function expenseForm(id){
+  const e=id?S.expenses.find(x=>x.id===id):{date:today(),tank_id:tankFilter||null};
+  modal(`<h2>${id?'Ausgabe bearbeiten':'Neue Ausgabe'}</h2><form id="f">
+  <div class="grid2"><label>Datum<input type="date" name="date" required value="${e.date}"></label><label>Betrag (€)<input type="number" step="0.01" min="0" inputmode="decimal" name="amount" required value="${e.amount??''}"></label></div>
+  <label>Wofür?<input name="description" value="${esc(e.description)}" placeholder="z. B. Granulat, CO₂-Füllung"></label>
+  <div class="grid2"><label>Kategorie<select name="category"><option value="">–</option>${EXP_CATS.map(c=>`<option ${e.category===c?'selected':''}>${c}</option>`).join('')}</select></label><label>Becken${tankSelect(e.tank_id)}</label></div>
+  <div class="actions">${id?`<button type="button" class="btn danger" onclick="delRow('expenses','${id}')">Löschen</button>`:''}<span class="grow"></span><button type="button" class="btn ghost" onclick="closeModal()">Abbrechen</button><button class="btn">Speichern</button></div></form>`);
+  $('#f').onsubmit=async ev=>{ev.preventDefault();const f=new FormData(ev.target);
+    const r={date:f.get('date'),amount:+String(f.get('amount')).replace(',','.'),description:f.get('description')||null,category:f.get('category')||null,tank_id:f.get('tank_id')||null};
+    await q(id?sb.from('expenses').update(r).eq('id',id):sb.from('expenses').insert(r));closeModal();await reload();toast('Gespeichert');};
 }
 
 // ---------- Einstellungen ----------
