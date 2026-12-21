@@ -1,5 +1,5 @@
 // Service Worker: lädt immer die neueste Version, offline wird die zuletzt geladene angezeigt.
-const CACHE = 'aquajournal-v7';
+const CACHE = 'aquajournal-v9';
 const SHELL = ['./index_aqua.html', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

@@ -121,6 +121,10 @@ svg.chart{width:100%;height:auto;display:block;margin-top:8px}
 .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:6px}.kpis .card{margin:0;text-align:center;padding:10px 6px}
 .kpis small{display:block;color:var(--muted);font-size:12px}.kpis b{font-size:16px}.pos{color:var(--plant)}.neg{color:var(--rot)}
 .cat-verkauf{border-left-color:#d08c3b}
+.stat{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}.stat div{background:#f3f8f7;border-radius:10px;padding:8px;text-align:center}
+.stat b{display:block;font-size:18px;color:var(--deep)}.stat small{font-size:11px;color:var(--muted)}
+.donut{display:flex;gap:14px;align-items:center}.donut svg{width:120px;flex:none}
+table.zt{width:100%;border-collapse:collapse;font-size:13px}table.zt th,table.zt td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:right}table.zt th:first-child,table.zt td:first-child{text-align:left}
 details summary{cursor:pointer;color:var(--muted);margin:14px 0 8px;font-size:14px}
 </style>
 </head>
@@ -193,7 +197,7 @@ let ownerId=null,role='owner';
 let sb,user,view=localStorage.getItem('view')||'todo',tankFilter=localStorage.getItem('tank')||'';
 let calMonth=new Date(),calDay=null,orgKind='fisch',chartParam=null,statDays=7;
 const LF={cat:'',org:'',kind:'',q:''};
-const S={tanks:[],orgs:[],entries:[],eo:[],photos:[],params:[],meas:[],tasks:[],orders:[],oitems:[],expenses:[],foods:[]};
+const S={tanks:[],orgs:[],entries:[],eo:[],photos:[],params:[],meas:[],tasks:[],orders:[],oitems:[],expenses:[],foods:[],slog:[]};
 const urlCache={},missing=new Set();
 const thumbOf=p=>p.replace(/\.jpg$/,'_t.jpg');
 const thumbImg=(path,pre='')=>`<img data-path="${esc(thumbOf(path))}" data-full="${esc(path)}" alt="" loading="lazy" onclick="${pre}viewPhoto(this.dataset.full)">`;
@@ -219,7 +223,7 @@ async function q(p){const {data,error}=await p;if(error){toast('Fehler: '+error.
 async function fetchAll(t){let out=[],from=0;for(;;){const d=await q(sb.from(t).select('*').range(from,from+999));out=out.concat(d);if(d.length<1000)break;from+=1000}return out}
 
 async function loadAll(){
-  const keys={tanks:'tanks',orgs:'organisms',entries:'entries',eo:'entry_organisms',photos:'photos',params:'parameters',meas:'measurements',tasks:'tasks',orders:'orders',oitems:'order_items',expenses:'expenses',foods:'foods'};
+  const keys={tanks:'tanks',orgs:'organisms',entries:'entries',eo:'entry_organisms',photos:'photos',params:'parameters',meas:'measurements',tasks:'tasks',orders:'orders',oitems:'order_items',expenses:'expenses',foods:'foods',slog:'stock_log'};
   const res=await Promise.all(Object.values(keys).map(fetchAll));
   Object.keys(keys).forEach((k,i)=>S[k]=res[i]);
   S.entries.sort((a,b)=>b.date.localeCompare(a.date)||b.created_at.localeCompare(a.created_at));
@@ -227,6 +231,7 @@ async function loadAll(){
   S.params.sort((a,b)=>a.sort-b.sort);
   S.meas.sort((a,b)=>a.measured_at.localeCompare(b.measured_at));
   S.expenses.sort((a,b)=>b.date.localeCompare(a.date));
+  S.slog.sort((a,b)=>a.date.localeCompare(b.date)||a.created_at.localeCompare(b.created_at));
   S.foods.sort((a,b)=>a.sort-b.sort||a.name.localeCompare(b.name));
   if(tankFilter&&!S.tanks.some(t=>t.id===tankFilter))tankFilter='';
 }
@@ -337,7 +342,7 @@ function taskForm(id,pre={}){
 
 // ---------- Kalender ----------
 function vJournal(){
-  const tabs=[['cal','📅 Kalender'],['list','📋 Liste'],['werte','📈 Werte & Futter']];
+  const tabs=[['cal','📅 Kalender'],['list','📋 Liste'],['werte','📊 Statistik']];
   return `<div class="seg">${tabs.map(([k,l])=>`<button class="${k===calMode?'on':''}" onclick="calMode='${k}';localStorage.setItem('calMode',calMode);render()">${l}</button>`).join('')}</div>`+({cal:vCal,list:vList,werte:vWerte}[calMode]||vCal)();
 }
 function vCal(){
@@ -384,6 +389,7 @@ function entryCard(e){
   return `<div class="card entry cat-${e.category}" onclick="entryForm('${e.id}')">
   <div class="row between"><b>${c.i} ${esc(e.title||(e.category==='fuetterung'&&e.food)||c.l)}</b><small class="muted">${fmt(e.date)}</small></div>
   <div class="meta">${c.l}${e.tank_id?' · '+esc(tankName(e.tank_id)):''}${e.food&&e.title?' · '+esc(e.food):''}</div>
+  ${e.breed_stage?`<p>🥚 ${BREED_L[e.breed_stage]||e.breed_stage}${e.breed_count!=null?`: ${e.breed_estimate?'ca. ':''}${e.breed_count}`:''}${e.breed_target?` → ${esc(org(e.breed_target)?.name||'')}`:''}</p>`:''}
   ${e.body?`<p>${nl(e.body)}</p>`:''}
   ${tags.length?`<div class="chips">${tags.map(o=>`<span class="tag ${o.kind}">${KIND[o.kind].i} ${esc(o.name)}</span>`).join('')}</div>`:''}
   ${(e.links||[]).length?`<div class="links">${e.links.map(l=>`<a href="${esc(safeUrl(l))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">🔗 ${esc(l.replace(/^https?:\/\/(www\.)?/,'').slice(0,40))}</a>`).join('')}</div>`:''}
@@ -403,6 +409,10 @@ function entryForm(id,pre={}){
   <div class="grid2"><label>Datum<input type="date" name="date" required value="${e.date}"></label><label>Becken${tankSelect(e.tank_id)}</label></div>
   <label>Kategorie</label><div class="chips">${Object.entries(CATS).map(([k,c])=>`<label class="chip"><input type="radio" name="category" value="${k}" ${e.category===k?'checked':''} onchange="toggleFood()"> ${c.i} ${c.l}</label>`).join('')}</div>
   <div id="foodRow"><label>Futter (mehrere möglich)</label><div class="chips" id="foodChips">${foodChips(e.food)}<button type="button" class="chip" onclick="addFood()">＋ Neues Futter</button></div></div>
+  <div id="breedRow"><div class="grid2"><label>Zucht-Stadium<select name="breed_stage" onchange="toggleFood()">${BREED.map(([k,l])=>`<option value="${k}" ${(e.breed_stage||'eier')===k?'selected':''}>${l}</option>`).join('')}</select></label><label>Anzahl<input type="number" min="0" name="breed_count" value="${e.breed_count??''}" placeholder="ca."></label></div>
+  <label class="cb" id="estRow"><input type="checkbox" name="breed_estimate" ${e.breed_estimate===false?'':'checked'}> Geschätzte Anzahl</label>
+  <div id="targetRow"><label>Umgesetzt zu (Profil im Zielbecken)<select name="breed_target"><option value="">– Profil wählen –</option>${orgOptions(e.breed_target)}</select></label>
+  ${id?'<p class="muted" style="font-size:12px">Bestand wurde beim Anlegen angepasst. Beim Bearbeiten ändert sich der Bestand nicht.</p>':'<p class="muted" style="font-size:12px">Die genaue Anzahl wird beim Speichern zum Bestand dieses Profils addiert.</p>'}</div></div>
   <label>Titel (optional)<input name="title" value="${esc(e.title)}"></label>
   <label>Notiz<textarea name="body" rows="3">${esc(e.body)}</textarea></label>
   <label>Fische &amp; Pflanzen</label><div class="chips">${orgs.map(o=>`<label class="chip tag ${o.kind}"><input type="checkbox" name="orgs" value="${o.id}" ${sel.has(o.id)?'checked':''}> ${KIND[o.kind].i} ${esc(o.name)}</label>`).join('')||'<span class="muted">Noch keine angelegt (Reiter „Bestand“)</span>'}</div>
@@ -412,12 +422,13 @@ function entryForm(id,pre={}){
   toggleFood();
   $('#f').onsubmit=async ev=>{ev.preventDefault();const btn=ev.submitter;if(btn){btn.disabled=true;btn.textContent='Speichert…'}
     const f=new FormData(ev.target),cat=f.get('category');
-    const o={date:f.get('date'),tank_id:f.get('tank_id')||null,category:cat,food:cat==='fuetterung'?(f.getAll('food').join(', ')||null):null,title:f.get('title')||null,body:f.get('body')||null,links:(f.get('links')||'').split('\n').map(s=>s.trim()).filter(Boolean)};
+    const o={date:f.get('date'),tank_id:f.get('tank_id')||null,category:cat,food:cat==='fuetterung'?(f.getAll('food').join(', ')||null):null,breed_stage:cat==='zucht'?f.get('breed_stage'):null,breed_count:cat==='zucht'&&f.get('breed_count')!==''?+f.get('breed_count'):null,breed_estimate:cat==='zucht'&&f.get('breed_stage')!=='umgesetzt'&&!!f.get('breed_estimate'),breed_target:cat==='zucht'&&f.get('breed_stage')==='umgesetzt'?(f.get('breed_target')||null):null,title:f.get('title')||null,body:f.get('body')||null,links:(f.get('links')||'').split('\n').map(s=>s.trim()).filter(Boolean)};
     try{
       const row=await q(id?sb.from('entries').update(o).eq('id',id).select().single():sb.from('entries').insert(o).select().single());
       await q(sb.from('entry_organisms').delete().eq('entry_id',row.id));
       const os=f.getAll('orgs');if(os.length)await q(sb.from('entry_organisms').insert(os.map(x=>({entry_id:row.id,organism_id:x}))));
       await uploadPhotos($('#photoIn').files,{entry_id:row.id});
+      if(!id&&o.breed_stage==='umgesetzt'&&o.breed_target&&o.breed_count){const t=org(o.breed_target);await setCount(t.id,(t.count||0)+o.breed_count,o.date);toast(`${t.name}: Bestand jetzt ${(t.count||0)+o.breed_count}`)}
     }catch{if(btn){btn.disabled=false;btn.textContent='Speichern'}return}
     closeModal();await reload();toast('Gespeichert');
   };
@@ -443,7 +454,9 @@ async function editFood(id){
   else await q(sb.from('foods').update({name:n.trim()}).eq('id',id));
   await loadAll();settings();
 }
-function toggleFood(){const c=document.querySelector('#f [name=category]:checked')?.value;$('#foodRow').hidden=c!=='fuetterung'}
+function toggleFood(){const c=document.querySelector('#f [name=category]:checked')?.value;$('#foodRow').hidden=c!=='fuetterung';
+  const br=$('#breedRow');if(!br)return;br.hidden=c!=='zucht';const st=$('#f [name=breed_stage]').value;
+  $('#targetRow').hidden=st!=='umgesetzt';$('#estRow').hidden=st==='umgesetzt';$('#f [name=breed_count]').placeholder=st==='umgesetzt'?'genau':'ca.';}
 
 // ---------- Bestand ----------
 function vBestand(){
@@ -488,6 +501,7 @@ function orgForm(id,pre={}){
     if(id)r.archived=!!f.get('archived');
     try{const row=await q(id?sb.from('organisms').update(r).eq('id',id).select().single():sb.from('organisms').insert(r).select().single());
       await uploadPhotos($('#photoIn').files,{organism_id:row.id});orgKind=r.kind;
+      if(r.count!=null&&(!id||r.count!==o.count))await q(sb.from('stock_log').insert({organism_id:row.id,count:r.count,date:id?today():(r.added_on||today())}));
     }catch{if(btn)btn.disabled=false;return}
     closeModal();await reload();toast('Gespeichert');
   };
@@ -497,12 +511,16 @@ function orgForm(id,pre={}){
 function vWerte(){
   if(!chartParam||!S.params.some(p=>p.id===chartParam))chartParam=S.params[0]?.id;
   const p=S.params.find(x=>x.id===chartParam);
-  return `<h2>Messwerte</h2><div class="card">
+  return `<h2>Futterstatistik</h2><div class="card">${foodStats()}</div>
+  <h2>Wasserwechsel</h2><div class="card">${wwStats()}</div>
+  <h2>CO₂</h2><div class="card">${co2Stats()}</div>
+  <h2>Bestandsentwicklung</h2><div class="card">${stockStats()}</div>
+  <h2>Zucht</h2><div class="card">${breedStats()}</div>
+  <h2>Messwerte</h2><div class="card">
   <form id="mf" class="grid3"><select name="parameter_id">${S.params.map(x=>`<option value="${x.id}" ${x.id===chartParam?'selected':''}>${esc(x.name)}${x.unit?' ('+esc(x.unit)+')':''}</option>`).join('')}</select>
   ${tankSelect(tankFilter||S.tanks[0]?.id)}<input name="value" type="number" step="any" inputmode="decimal" placeholder="Wert" required><button class="btn sm">＋</button></form>
   <div class="seg sm">${S.params.map(x=>`<button class="${x.id===chartParam?'on':''}" onclick="chartParam='${x.id}';render()">${esc(x.name)}</button>`).join('')}<button onclick="paramForm()">+ Messgröße</button></div>
-  ${p?chart(p):''}</div>
-  <h2>Futterstatistik</h2><div class="card">${foodStats()}</div>`;
+  ${p?chart(p):''}</div>`;
 }
 function bindWerte(){
   const f=$('#mf');if(!f)return;
@@ -532,16 +550,77 @@ function chart(p){
   <div class="mlist">${recent.map(m=>`<div><span>${fmtDT(m.measured_at)} · ${esc(tankName(m.tank_id))}</span><span>${(+m.value).toLocaleString('de-DE')} ${esc(p.unit||'')} <button onclick="delMeas('${m.id}')">×</button></span></div>`).join('')}</div>`;
 }
 async function delMeas(id){if(!confirm('Messwert löschen?'))return;await q(sb.from('measurements').delete().eq('id',id));await reload()}
+function lineChart(series,unit=''){
+  const all=series.flatMap(s=>s.pts);if(!all.length)return '';
+  const vals=all.map(p=>p[1]);let lo=Math.min(0,...vals),hi=Math.max(...vals);if(hi===lo)hi=lo+1;hi+=(hi-lo)*.1;
+  const ts=all.map(p=>p[0]);let t0=Math.min(...ts),t1=Math.max(Date.now(),...ts);if(t1-t0<7*864e5)t0=t1-7*864e5;
+  const W=340,H=150,L=34,B=20,x=t=>L+(t-t0)/(t1-t0)*(W-L-8),y=v=>8+(hi-v)/(hi-lo)*(H-8-B);let g='';
+  for(let i=0;i<=3;i++){const v=lo+(hi-lo)*i/3;g+=`<line x1="${L}" x2="${W-8}" y1="${y(v)}" y2="${y(v)}" stroke="#d6e6e3"/><text x="${L-4}" y="${y(v)+4}" font-size="10" text-anchor="end" fill="#5d7783">${Math.round(v)}</text>`}
+  [t0,t1].forEach((t,i)=>g+=`<text x="${x(t)}" y="${H-4}" font-size="10" text-anchor="${i?'end':'start'}" fill="#5d7783">${new Date(t).toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit',year:'2-digit'})}</text>`);
+  series.forEach(s=>{if(!s.pts.length)return;const pts=[...s.pts,[t1,s.pts[s.pts.length-1][1]]];let d='';pts.forEach((p,i)=>{d+=i?` H${x(p[0]).toFixed(1)} V${y(p[1]).toFixed(1)}`:`M${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`});g+=`<path d="${d}" fill="none" stroke="${s.c}" stroke-width="2.2"/>`});
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}">${g}</svg><div class="legend">${series.map(s=>`<span><b style="background:${s.c}"></b>${esc(s.name)}${s.pts.length?': '+s.pts[s.pts.length-1][1]+unit:''}</span>`).join('')}</div>`;
+}
+function intervalStats(dates){const ds=[...new Set(dates)].sort();if(!ds.length)return null;const last=ds[ds.length-1];const avg=ds.length>1?daysBetween(ds[0],last)/(ds.length-1):null;return {n:ds.length,last,avg,since:daysBetween(last,today())}}
+function wwStats(){
+  const ts=S.tanks.filter(t=>!tankFilter||t.id===tankFilter);
+  const rows=ts.map(t=>{const es=S.entries.filter(e=>e.category==='wasserwechsel'&&e.tank_id===t.id);const s=intervalStats(es.map(e=>e.date));
+    if(!s)return `<p><b>${esc(t.name)}</b><br><span class="muted">Noch kein Wasserwechsel eingetragen.</span></p>`;
+    const m30=es.filter(e=>e.date>=addDays(today(),-29)).length;
+    return `<p style="margin:4px 0"><b>${esc(t.name)}</b></p><div class="stat"><div><b>${s.since}</b><small>Tage seit letztem (${fmt(s.last)})</small></div><div><b>${s.avg!=null?s.avg.toFixed(1):'–'}</b><small>Ø Tage Abstand</small></div><div><b>${m30}</b><small>in 30 Tagen</small></div></div>`}).join('');
+  return rows||'<p class="muted">Keine Becken.</p>';
+}
+function co2Stats(){
+  const ts=S.tanks.filter(t=>!tankFilter||t.id===tankFilter),yr=new Date().getFullYear()+'';
+  const rows=ts.map(t=>{const s=intervalStats(S.entries.filter(e=>e.category==='co2'&&e.tank_id===t.id).map(e=>e.date));
+    if(!s)return `<p><b>${esc(t.name)}</b><br><span class="muted">Noch keine CO₂-Füllung eingetragen (Kategorie „CO₂ aufgefüllt“).</span></p>`;
+    const ny=S.entries.filter(e=>e.category==='co2'&&e.tank_id===t.id&&e.date.startsWith(yr)).length;
+    return `<p style="margin:4px 0"><b>${esc(t.name)}</b></p><div class="stat"><div><b>${s.avg!=null?Math.round(s.avg):'–'}</b><small>Ø Tage pro Flasche</small></div><div><b>${s.since}</b><small>Tage seit Füllung</small></div><div><b>${ny}</b><small>Füllungen ${yr}</small></div></div>${s.avg?`<p class="muted" style="font-size:13px">Nächste Füllung voraussichtlich ca. ${fmt(addDays(s.last,Math.round(s.avg)))}</p>`:''}`}).join('');
+  const cost=S.expenses.filter(e=>/co2|co₂/i.test((e.description||'')+' '+(e.category||''))&&inTank(e)&&e.date>=addDays(today(),-364));
+  const sum=cost.reduce((s,e)=>s+(+e.amount||0),0);
+  return rows+(cost.length?`<p class="muted" style="font-size:13px">CO₂-Kosten letzte 12 Monate: <b>${eur(sum)}</b> (≈ ${eur(sum/12)} / Monat)</p>`:`<p class="muted" style="font-size:12px">Tipp: Trag CO₂-Füllungen auch als Ausgabe ein (Wort „CO2“ im Text), dann erscheinen hier die Kosten.</p>`);
+}
+function stockStats(){
+  const orgs=S.orgs.filter(o=>inTank(o)&&o.tank_id);
+  const series=['fisch','pflanze'].map((k,i)=>{const ids=new Set(orgs.filter(o=>o.kind===k).map(o=>o.id));const logs=S.slog.filter(l=>ids.has(l.organism_id));
+    const dates=[...new Set(logs.map(l=>l.date))].sort(),cur={},pts=[];
+    dates.forEach(d=>{logs.filter(l=>l.date===d).forEach(l=>cur[l.organism_id]=l.count);pts.push([Date.parse(d+'T12:00'),Object.values(cur).reduce((s,v)=>s+v,0)])});
+    return {name:KIND[k].p,c:['#1b6f8a','#3f8f4f'][i],pts}}).filter(s=>s.pts.length);
+  if(!series.length)return '<p class="muted">Noch keine Anzahlen in den Profilen eingetragen.</p>';
+  const top=orgs.filter(o=>o.count).sort((a,b)=>b.count-a.count).slice(0,6);
+  return lineChart(series,' Stück')+`<h3>Aktueller Bestand</h3>${top.map(o=>`<div class="dayrow"><span style="width:auto;flex:1">${KIND[o.kind].i} ${esc(o.name)} <small class="muted">${esc(tankName(o.tank_id))}</small></span><span>${o.count}</span></div>`).join('')}`;
+}
+function breedStats(){
+  const es=S.entries.filter(e=>e.category==='zucht'&&e.breed_stage&&inTank(e));
+  if(!es.length)return '<p class="muted">Noch keine Zucht-Einträge mit Stadium und Anzahl.</p>';
+  const by={};
+  es.forEach(e=>{const tag=S.eo.find(x=>x.entry_id===e.id)?.organism_id;const key=(e.breed_target&&org(e.breed_target)?.species)||org(tag)?.species||org(tag)?.name||org(e.breed_target)?.name||'ohne Art';
+    const r=by[key]=by[key]||{eier:0,geschluepft:0,freischwimmend:0,umgesetzt:0,verlust:0,verkauft:0,ids:new Set()};r[e.breed_stage]+=e.breed_count||0;if(tag)r.ids.add(tag);if(e.breed_target)r.ids.add(e.breed_target)});
+  Object.values(by).forEach(r=>{r.verkauft=S.oitems.filter(i=>r.ids.has(i.organism_id)&&S.orders.find(o=>o.id===i.order_id)?.status==='abgeholt').reduce((s,i)=>s+i.qty,0)});
+  const n=es.filter(e=>e.breed_stage==='eier').length;
+  return `<div class="stat"><div><b>${n}</b><small>Gelege</small></div><div><b>${Object.values(by).reduce((s,r)=>s+r.umgesetzt,0)}</b><small>umgesetzt (genau)</small></div><div><b>${Object.values(by).reduce((s,r)=>s+r.verkauft,0)}</b><small>davon verkauft</small></div></div>
+  <table class="zt"><tr><th>Art</th><th>Eier*</th><th>Geschl.*</th><th>Umges.</th><th>Verl.</th><th>Verk.</th></tr>${Object.entries(by).map(([k,r])=>`<tr><td>${esc(k)}</td><td>${r.eier||'–'}</td><td>${r.geschluepft||'–'}</td><td><b>${r.umgesetzt||'–'}</b></td><td>${r.verlust||'–'}</td><td>${r.verkauft||'–'}</td></tr>`).join('')}</table>
+  <p class="muted" style="font-size:12px">* geschätzte Angaben, Summe aller Einträge</p>`;
+}
 function foodStats(){
   const from=addDays(today(),-(statDays-1)),es=S.entries.filter(e=>e.category==='fuetterung'&&e.date>=from&&inTank(e));
   const seg=`<div class="seg sm">${[7,30,90].map(n=>`<button class="${n===statDays?'on':''}" onclick="statDays=${n};render()">${n} Tage</button>`).join('')}</div>`;
   if(!es.length)return seg+'<p class="muted">Keine Fütterungen in diesem Zeitraum.</p>';
   const cnt={};es.forEach(e=>{const ks=(e.food||e.title||'ohne Angabe').split(',').map(s=>s.trim()).filter(Boolean);ks.forEach(k=>cnt[k]=(cnt[k]||0)+1)});
   const arr=Object.entries(cnt).sort((a,b)=>b[1]-a[1]),max=arr[0][1],days=new Set(es.map(e=>e.date)).size;
-  let h=seg+`<p class="muted">${es.length} Fütterungen an ${days} von ${statDays} Tagen</p>`+arr.map(([k,n])=>`<div class="bar"><span title="${esc(k)}">${esc(k)}</span><i style="width:${n/max*100}%"></i><b>${n}×</b></div>`).join('');
+  const fed=new Set(es.map(e=>e.date));let gap=0,cur=0;for(let i=statDays-1;i>=0;i--){if(fed.has(addDays(today(),-i)))cur=0;else{cur++;gap=Math.max(gap,cur)}}
+  const tot=arr.reduce((s,x)=>s+x[1],0);let acc=0;const C2=['#2a9d8f','#3f8f4f','#d08c3b','#b5523b','#1b6f8a','#6a994e','#a34d6a','#8aa1b1'];
+  const arcs=arr.map(([k,n],i)=>{const a0=acc/tot*2*Math.PI,a1=(acc+=n)/tot*2*Math.PI;const p=(a)=>`${50+40*Math.sin(a)},${50-40*Math.cos(a)}`;
+    return arr.length===1?`<circle cx="50" cy="50" r="40" fill="none" stroke="${C2[0]}" stroke-width="18"/>`:`<path d="M${p(a0)} A40 40 0 ${a1-a0>Math.PI?1:0} 1 ${p(a1)}" fill="none" stroke="${C2[i%8]}" stroke-width="18"/>`}).join('');
+  let h=seg+`<div class="stat"><div><b>${days}/${statDays}</b><small>Tage gefüttert</small></div><div><b>${(es.length/statDays*7).toFixed(1)}</b><small>Fütterungen / Woche</small></div><div><b>${gap}</b><small>längste Pause (Tage)</small></div></div>
+  <h3>Futter-Mix</h3><div class="donut"><svg viewBox="0 0 100 100">${arcs}</svg><div class="legend" style="flex-direction:column;gap:4px">${arr.slice(0,8).map(([k,n],i)=>`<span><b style="background:${C2[i%8]}"></b>${esc(k)} · ${Math.round(n/tot*100)} %</span>`).join('')}</div></div>
+  <h3>Häufigkeit</h3>`+arr.map(([k,n])=>`<div class="bar"><span title="${esc(k)}">${esc(k)}</span><i style="width:${n/max*100}%"></i><b>${n}×</b></div>`).join('');
   if(statDays===7){h+='<h3>Tag für Tag</h3>';for(let i=0;i<7;i++){const d=addDays(today(),-i),fs=es.filter(e=>e.date===d).map(e=>e.food||e.title||'?');h+=`<div class="dayrow"><span>${fmt(d)}</span><span>${fs.length?esc(fs.join(' · ')):'<i class="muted">–</i>'}</span></div>`}}
   return h;
 }
+
+const BREED=[['eier','Eier / Laich'],['geschluepft','Geschlüpft'],['freischwimmend','Freischwimmend'],['umgesetzt','Umgesetzt (genaue Zahl)'],['verlust','Verluste']];
+const BREED_L=Object.fromEntries(BREED);
+async function setCount(id,n,date=today()){await q(sb.from('organisms').update({count:n}).eq('id',id));await q(sb.from('stock_log').insert({organism_id:id,count:n,date}))}
 
 // ---------- Verkauf ----------
 let shopPeriod='monat';
@@ -621,7 +700,7 @@ async function reduceStock(its){
   const xs=its.map(i=>({i,o:org(i.organism_id)})).filter(x=>x.o&&x.o.count);
   if(!xs.length)return;
   if(!confirm('Bestand anpassen?\n'+xs.map(x=>`${x.o.name}: ${x.o.count} → ${Math.max(0,x.o.count-x.i.qty)}`).join('\n')))return;
-  for(const x of xs)await q(sb.from('organisms').update({count:Math.max(0,x.o.count-x.i.qty)}).eq('id',x.o.id));
+  for(const x of xs)await setCount(x.o.id,Math.max(0,x.o.count-x.i.qty));
 }
 async function setOrderStatus(id,status){
   const o=S.orders.find(x=>x.id===id),its=S.oitems.filter(i=>i.order_id===id);
