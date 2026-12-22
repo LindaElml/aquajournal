@@ -111,6 +111,7 @@ svg.chart{width:100%;height:auto;display:block;margin-top:8px}
 .vcap{color:#dfeee9;text-align:center;font-size:14px;padding:10px 16px;line-height:1.5}
 .vbtn{position:absolute;background:#ffffff26;border:0;color:#fff;font-size:26px;width:46px;height:46px;border-radius:50%;cursor:pointer}
 .vx{top:calc(12px + env(safe-area-inset-top));right:12px;font-size:20px}.vp{top:calc(12px + env(safe-area-inset-top));left:12px;font-size:18px}
+.vd{bottom:calc(16px + env(safe-area-inset-bottom));right:12px;font-size:19px;background:#b5523bcc}.ve{bottom:calc(16px + env(safe-area-inset-bottom));left:12px;font-size:19px}
 .vl{left:8px;top:45%}.vr{right:8px;top:45%}
 .cmp{position:relative;width:100vw;height:68vh}
 .cmp img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
@@ -830,7 +831,7 @@ function galTap(i){
 }
 function openViewer(list,i){
   vw.list=list;vw.i=i;const v=$('#viewer');v.hidden=false;
-  v.innerHTML=`<img id="vImg" alt=""><div class="vcap" id="vCap"></div><button class="vbtn vx" onclick="closeViewer()">✕</button><button class="vbtn vp" id="vPlay" onclick="vPlay()">▶</button><button class="vbtn vl" onclick="vStep(1)">‹</button><button class="vbtn vr" onclick="vStep(-1)">›</button>`;
+  v.innerHTML=`<img id="vImg" alt=""><div class="vcap" id="vCap"></div><button class="vbtn vx" onclick="closeViewer()">✕</button><button class="vbtn vp" id="vPlay" onclick="vPlay()">▶</button><button class="vbtn vd" onclick="vDelete()" aria-label="Foto löschen">🗑</button><button class="vbtn ve" onclick="vOpenEntry()" aria-label="Eintrag öffnen">✏️</button><button class="vbtn vl" onclick="vStep(1)">‹</button><button class="vbtn vr" onclick="vStep(-1)">›</button>`;
   let sx=0;v.ontouchstart=e=>sx=e.touches[0].clientX;v.ontouchend=e=>{const dx=e.changedTouches[0].clientX-sx;if(Math.abs(dx)>50)vStep(dx>0?1:-1)};
   vShow();
 }
@@ -846,6 +847,22 @@ function vPlay(){
   if(vw.i===0)vw.i=vw.list.length-1,vShow();
   vw.timer=setInterval(()=>vStep(-1),1400);if(b)b.textContent='⏸';
 }
+async function vDelete(){
+  const g=vw.list[vw.i];if(!g)return;
+  if(vw.timer)vPlay();
+  if(!confirm('Dieses Foto endgültig löschen? Das lässt sich nicht rückgängig machen.'))return;
+  await sb.storage.from('photos').remove([g.p.path,thumbOf(g.p.path)]);
+  await q(sb.from('photos').delete().eq('id',g.p.id));
+  S.photos=S.photos.filter(x=>x.id!==g.p.id);vw.list.splice(vw.i,1);
+  const e=g.e;
+  if(e&&e.category==='beckenfoto'&&!S.photos.some(p=>p.entry_id===e.id)&&!e.body&&!e.title&&confirm('Der Eintrag hat jetzt kein Foto mehr. Leeren Eintrag auch löschen?')){
+    await q(sb.from('entries').delete().eq('id',e.id));S.entries=S.entries.filter(x=>x.id!==e.id);
+  }
+  toast('Foto gelöscht');render();
+  if(!vw.list.length)return closeViewer();
+  if(vw.i>=vw.list.length)vw.i=vw.list.length-1;vShow();
+}
+function vOpenEntry(){const g=vw.list[vw.i];if(!g)return;closeViewer();if(g.e)entryForm(g.e.id);else if(g.o)orgForm(g.o.id)}
 function slideshow(){openViewer(GAL,GAL.length-1);vPlay()}
 function closeViewer(){clearInterval(vw.timer);vw.timer=null;$('#viewer').hidden=true;$('#viewer').innerHTML=''}
 async function compare(a,b){
